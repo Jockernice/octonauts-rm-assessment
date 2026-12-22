@@ -26,22 +26,25 @@ int main() {
         cap >> frame;
         if (frame.empty()) break;
 
-        // 识别处理
-        cv::Mat hsv;
-        cvtColor(frame, hsv, COLOR_BGR2HSV);
+        // 识别处理：R - max(G,B) 判断红色
+        std::vector<cv::Mat> bgr;
+        cv::split(frame, bgr);          // bgr[0]=B, bgr[1]=G, bgr[2]=R
 
-        // 定义蓝色
-        Scalar lower_blue(100, 50, 50); 
-        Scalar upper_blue(130, 255, 255);
+        cv::Mat maxGB, redDiff, mask;
+        cv::max(bgr[1], bgr[0], maxGB);              // max(G, B)
+        cv::subtract(bgr[2], maxGB, redDiff);        // R - max(G, B)
+        cv::threshold(redDiff, mask, 45, 255, cv::THRESH_BINARY);       // 如果红色漏检，就降到 25–35；如果背景误检太多，就升到 60–80
 
-        Mat mask;
-        inRange(hsv, lower_blue, upper_blue, mask);
+        // 可选：排除太暗的噪点（先注释掉观察效果）
+        cv::Mat bright;
+        cv::threshold(bgr[2], bright, 100, 255, cv::THRESH_BINARY);
+        cv::bitwise_and(mask, bright, mask);
 
-        Mat kernel = getStructuringElement(MORPH_RECT, Size(5, 5));
+        Mat kernel = getStructuringElement(MORPH_RECT, Size(5 , 5)); // 核大小根据图像分辨率调整
 
         // 闭运算：填补灯条内部因过曝或反光产生的小黑洞
         morphologyEx(mask, mask, MORPH_CLOSE, kernel);
-        
+
         // 开运算：断开灯条与周围细小干扰的连接，消除毛刺
         morphologyEx(mask, mask, MORPH_OPEN, kernel);
 
@@ -59,21 +62,23 @@ int main() {
             RotatedRect rect = minAreaRect(contour);
             float width = rect.size.width;
             float height = rect.size.height;
-        
+
             // 确保长边是 length，短边是 width
             float length = max(width, height);
             float short_side = min(width, height);
-            
+
             // 3. 计算长宽比
             float ratio = length / short_side;
-            
+
             // 4. 核心筛选：长宽比必须大于 3 (灯条是细长的)
-            if (ratio > 3) {
+            if (/*ratio > 3*/true) {
                 Point2f boxPointsArr[4];
                 rect.points(boxPointsArr);
                 for (int i = 0; i < 4; i++) {
                     line(result, boxPointsArr[i], boxPointsArr[(i+1)%4], Scalar(0, 255, 0), 2);
                 }
+                // 打印信息调试
+                cout << "找到灯条! 面积: " << area << ", 长宽比: " << ratio << endl;
             }
         }
 
@@ -99,7 +104,7 @@ int main() {
 
         cv::imshow("CSI Camera", result);
         int key = cv::waitKey(1);
-        if ( key == 'q' || key == 27 ) break;
+        if (key == 'q' || key == 27) break;
     }
     return 0;
 }
