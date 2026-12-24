@@ -5,16 +5,25 @@
 using namespace cv;
 using namespace std;
 
+enum class TargetColor { Red, Blue };
+TargetColor target = TargetColor::Red;
+
 int main() {
-    // ×¢Òâ°Ñ videoconvert ·ÅÔÚ format=BGR Ö®Ç°£¬±ÜÃâ libcamerasrc Ğ­ÉÌÊ§°Ü
-    std::string pipeline =
-        "libcamerasrc ! video/x-raw,width=640,height=360 ! "
+    // æ³¨æ„æŠŠ videoconvert æ”¾åœ¨ format=BGR ä¹‹å‰ï¼Œé¿å… libcamerasrc åå•†å¤±è´¥
+
+    // std::string pipeline =
+    //     "libcamerasrc ! video/x-raw,width=640,height=360 ! "
+    //     "videoconvert ! video/x-raw,format=BGR ! "
+    //     "appsink drop=true max-buffers=1";
+    std::string pipeline =          // çŸ­æ›å…‰
+        "libcamerasrc ae-exposure-mode=short ! "
+        "video/x-raw,width=640,height=360 ! "
         "videoconvert ! video/x-raw,format=BGR ! "
         "appsink drop=true max-buffers=1";
 
     cv::VideoCapture cap(pipeline, cv::CAP_GSTREAMER);
     if (!cap.isOpened()) {
-        std::cerr << "ÎŞ·¨´ò¿ª CSI ÉãÏñÍ·" << std::endl;
+        std::cerr << "æ— æ³•æ‰“å¼€ CSI æ‘„åƒå¤´" << std::endl;
         return -1;
     }
 
@@ -26,26 +35,44 @@ int main() {
         cap >> frame;
         if (frame.empty()) break;
 
-        // Ê¶±ğ´¦Àí£ºR - max(G,B) ÅĞ¶ÏºìÉ«
+        Mat mask;
+        // è¯†åˆ«å¤„ç†ï¼šR - max(G,B) åˆ¤æ–­çº¢è‰²
         std::vector<cv::Mat> bgr;
-        cv::split(frame, bgr);          // bgr[0]=B, bgr[1]=G, bgr[2]=R
+        cv::split(frame, bgr);          // bgr[0]=B, bgr[1]=G, bgr[2]=R 
 
-        cv::Mat maxGB, redDiff, mask;
-        cv::max(bgr[1], bgr[0], maxGB);              // max(G, B)
-        cv::subtract(bgr[2], maxGB, redDiff);        // R - max(G, B)
-        cv::threshold(redDiff, mask, 45, 255, cv::THRESH_BINARY);       // Èç¹ûºìÉ«Â©¼ì£¬¾Í½µµ½ 25¨C35£»Èç¹û±³¾°Îó¼ìÌ«¶à£¬¾ÍÉıµ½ 60¨C80
+        if (target == TargetColor::Red){
+            cv::Mat maxGB, redDiff;
+            cv::max(bgr[1], bgr[0], maxGB);              // max(G, B)
+            cv::subtract(bgr[2], maxGB, redDiff);        // R - max(G, B)
+            cv::threshold(redDiff, mask, 45, 255, cv::THRESH_BINARY);       // å¦‚æœçº¢è‰²æ¼æ£€ï¼Œå°±é™åˆ° 25â€“35ï¼›å¦‚æœèƒŒæ™¯è¯¯æ£€å¤ªå¤šï¼Œå°±å‡åˆ° 60â€“80
 
-        // ¿ÉÑ¡£ºÅÅ³ıÌ«°µµÄÔëµã£¨ÏÈ×¢ÊÍµô¹Û²ìĞ§¹û£©
-        cv::Mat bright;
-        cv::threshold(bgr[2], bright, 100, 255, cv::THRESH_BINARY);
-        cv::bitwise_and(mask, bright, mask);
+            // å¯é€‰ï¼šæ’é™¤å¤ªæš—çš„å™ªç‚¹ï¼ˆå…ˆæ³¨é‡Šæ‰è§‚å¯Ÿæ•ˆæœï¼‰
+            cv::Mat bright;
+            cv::threshold(bgr[2], bright, 100, 255, cv::THRESH_BINARY);
+            cv::bitwise_and(mask, bright, mask);
+        }
+        else{
+            // è¯†åˆ«å¤„ç†
+            cv::Mat hsv;
+            cvtColor(frame, hsv, COLOR_BGR2HSV);
 
-        Mat kernel = getStructuringElement(MORPH_RECT, Size(5 , 5)); // ºË´óĞ¡¸ù¾İÍ¼Ïñ·Ö±æÂÊµ÷Õû
+            // å®šä¹‰è“è‰²
+            Scalar lower_blue(100, 50, 50); 
+            Scalar upper_blue(130, 255, 255);
 
-        // ±ÕÔËËã£ºÌî²¹µÆÌõÄÚ²¿Òò¹ıÆØ»ò·´¹â²úÉúµÄĞ¡ºÚ¶´
+            inRange(hsv, lower_blue, upper_blue, mask);
+
+            cv::Mat bright;
+            cv::threshold(bgr[0], bright, 100, 255, cv::THRESH_BINARY);
+            cv::bitwise_and(mask, bright, mask);
+        }
+
+        Mat kernel = getStructuringElement(MORPH_RECT, Size(5 , 5)); // æ ¸å¤§å°æ ¹æ®å›¾åƒåˆ†è¾¨ç‡è°ƒæ•´
+
+        // é—­è¿ç®—ï¼šå¡«è¡¥ç¯æ¡å†…éƒ¨å› è¿‡æ›æˆ–åå…‰äº§ç”Ÿçš„å°é»‘æ´
         morphologyEx(mask, mask, MORPH_CLOSE, kernel);
 
-        // ¿ªÔËËã£º¶Ï¿ªµÆÌõÓëÖÜÎ§Ï¸Ğ¡¸ÉÈÅµÄÁ¬½Ó£¬Ïû³ıÃ«´Ì
+        // å¼€è¿ç®—ï¼šæ–­å¼€ç¯æ¡ä¸å‘¨å›´ç»†å°å¹²æ‰°çš„è¿æ¥ï¼Œæ¶ˆé™¤æ¯›åˆº
         morphologyEx(mask, mask, MORPH_OPEN, kernel);
 
         vector<vector<Point>> contours;
@@ -54,35 +81,35 @@ int main() {
         Mat result = frame.clone();
 
         for (const auto& contour : contours) {
-            // 1. ¼ÆËãÃæ»ı
+            // 1. è®¡ç®—é¢ç§¯
             double area = contourArea(contour);
-            //if (area < 12000 || area > 50000) continue; // ¹ıÂËÌ«Ğ¡ºÍÌ«´óµÄ¸ÉÈÅ£¨ãĞÖµĞè¸ù¾İÊµ¼Ê·Ö±æÂÊµ÷Õû£©
+            //if (area < 12000 || area > 50000) continue; // è¿‡æ»¤å¤ªå°å’Œå¤ªå¤§çš„å¹²æ‰°ï¼ˆé˜ˆå€¼éœ€æ ¹æ®å®é™…åˆ†è¾¨ç‡è°ƒæ•´ï¼‰
 
-            // 2. »ñÈ¡×îĞ¡Íâ½Ó¾ØĞÎ
+            // 2. è·å–æœ€å°å¤–æ¥çŸ©å½¢
             RotatedRect rect = minAreaRect(contour);
             float width = rect.size.width;
             float height = rect.size.height;
 
-            // È·±£³¤±ßÊÇ length£¬¶Ì±ßÊÇ width
+            // ç¡®ä¿é•¿è¾¹æ˜¯ lengthï¼ŒçŸ­è¾¹æ˜¯ width
             float length = max(width, height);
             float short_side = min(width, height);
 
-            // 3. ¼ÆËã³¤¿í±È
+            // 3. è®¡ç®—é•¿å®½æ¯”
             float ratio = length / short_side;
 
-            // 4. ºËĞÄÉ¸Ñ¡£º³¤¿í±È±ØĞë´óÓÚ 3 (µÆÌõÊÇÏ¸³¤µÄ)
+            // 4. æ ¸å¿ƒç­›é€‰ï¼šé•¿å®½æ¯”å¿…é¡»å¤§äº 3 (ç¯æ¡æ˜¯ç»†é•¿çš„)
             if (/*ratio > 3*/true) {
                 Point2f boxPointsArr[4];
                 rect.points(boxPointsArr);
                 for (int i = 0; i < 4; i++) {
                     line(result, boxPointsArr[i], boxPointsArr[(i+1)%4], Scalar(0, 255, 0), 2);
                 }
-                // ´òÓ¡ĞÅÏ¢µ÷ÊÔ
-                cout << "ÕÒµ½µÆÌõ! Ãæ»ı: " << area << ", ³¤¿í±È: " << ratio << endl;
+                // æ‰“å°ä¿¡æ¯è°ƒè¯•
+                cout << "æ‰¾åˆ°ç¯æ¡! é¢ç§¯: " << area << ", é•¿å®½æ¯”: " << ratio << endl;
             }
         }
 
-        // ¼ÆËãË²Ê± FPS ²¢×öÖ¸ÊıÆ½»¬
+        // è®¡ç®—ç¬æ—¶ FPS å¹¶åšæŒ‡æ•°å¹³æ»‘
         int64 now = cv::getTickCount();
         double dt = double(now - prev) / cv::getTickFrequency();
         prev = now;
@@ -91,20 +118,30 @@ int main() {
             fps = (fps == 0.0) ? cur : fps * 0.9 + cur * 0.1;
         }
 
-        // ×óÉÏ½Ç»æÖÆ FPS
+        // å·¦ä¸Šè§’ç»˜åˆ¶ FPS
         char text[64];
         std::snprintf(text, sizeof(text), " %.1f", fps);
         cv::putText(result, text,
-                    cv::Point(10, 30),              // ×óÉÏ½ÇÎ»ÖÃ
+                    cv::Point(10, 30),              // å·¦ä¸Šè§’ä½ç½®
                     cv::FONT_HERSHEY_SIMPLEX,
-                    0.8,                            // ×ÖºÅ
-                    cv::Scalar(255, 0, 0),          // ÂÌÉ« (BGR)
-                    2,                              // Ïß¿í
+                    0.8,                            // å­—å·
+                    cv::Scalar(255, 0, 0),          // ç»¿è‰² (BGR)
+                    2,                              // çº¿å®½
                     cv::LINE_AA);
+        
+        cv::putText(result,
+                    target == TargetColor::Red ? "RED" : "BLUE",
+                    cv::Point(10, 65),
+                    cv::FONT_HERSHEY_SIMPLEX, 0.8,
+                    target == TargetColor::Red ? cv::Scalar(0, 0, 255)
+                                            : cv::Scalar(255, 0, 0),
+                    2, cv::LINE_AA);
 
         cv::imshow("CSI Camera", result);
         int key = cv::waitKey(1);
         if (key == 'q' || key == 27) break;
+        if (key == 'r' || key == 'R') target = TargetColor::Red;
+        if (key == 'b' || key == 'B') target = TargetColor::Blue;
     }
     return 0;
 }
