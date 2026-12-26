@@ -1,20 +1,38 @@
 #include <opencv2/opencv.hpp>
+#include <algorithm>
 #include <iostream>
 #include <cstdio>
+#include <cmath>
 
 using namespace cv;
 using namespace std;
 
+struct LightBar {
+    cv::Point2f center;
+    cv::Point2f top;
+    cv::Point2f bottom;
+    float length;
+};
+
+enum class TargetColor { Red, Blue };
+TargetColor target = TargetColor::Red;
+
 int main() {
-    // ×¢Òâ°Ñ videoconvert ·ÅÔÚ format=BGR Ö®Ç°£¬±ÜÃâ libcamerasrc Ğ­ÉÌÊ§°Ü
-    std::string pipeline =
-        "libcamerasrc ! video/x-raw,width=640,height=360 ! "
+    // æ³¨æ„æŠŠ videoconvert æ”¾åœ¨ format=BGR ä¹‹å‰ï¼Œé¿å… libcamerasrc åå•†å¤±è´¥
+
+    // std::string pipeline =
+    //     "libcamerasrc ! video/x-raw,width=640,height=360 ! "
+    //     "videoconvert ! video/x-raw,format=BGR ! "
+    //     "appsink drop=true max-buffers=1";
+    std::string pipeline =          // çŸ­æ›å…‰
+        "libcamerasrc ae-exposure-mode=short ! "
+        "video/x-raw,width=640,height=360 ! "
         "videoconvert ! video/x-raw,format=BGR ! "
         "appsink drop=true max-buffers=1";
 
     cv::VideoCapture cap(pipeline, cv::CAP_GSTREAMER);
     if (!cap.isOpened()) {
-        std::cerr << "ÎŞ·¨´ò¿ª CSI ÉãÏñÍ·" << std::endl;
+        std::cerr << "æ— æ³•æ‰“å¼€ CSI æ‘„åƒå¤´" << std::endl;
         return -1;
     }
 
@@ -26,23 +44,44 @@ int main() {
         cap >> frame;
         if (frame.empty()) break;
 
-        // Ê¶±ğ´¦Àí
-        cv::Mat hsv;
-        cvtColor(frame, hsv, COLOR_BGR2HSV);
-
-        // ¶¨ÒåÀ¶É«
-        Scalar lower_blue(100, 50, 50); 
-        Scalar upper_blue(130, 255, 255);
-
         Mat mask;
-        inRange(hsv, lower_blue, upper_blue, mask);
+        // è¯†åˆ«å¤„ç†ï¼šR - max(G,B) åˆ¤æ–­çº¢è‰²
+        std::vector<cv::Mat> bgr;
+        cv::split(frame, bgr);          // bgr[0]=B, bgr[1]=G, bgr[2]=R 
 
-        Mat kernel = getStructuringElement(MORPH_RECT, Size(5, 5));
+        if (target == TargetColor::Red){
+            cv::Mat maxGB, redDiff;
+            cv::max(bgr[1], bgr[0], maxGB);              // max(G, B)
+            cv::subtract(bgr[2], maxGB, redDiff);        // R - max(G, B)
+            cv::threshold(redDiff, mask, 45, 255, cv::THRESH_BINARY);       // å¦‚æœçº¢è‰²æ¼æ£€ï¼Œå°±é™åˆ° 25â€“35ï¼›å¦‚æœèƒŒæ™¯è¯¯æ£€å¤ªå¤šï¼Œå°±å‡åˆ° 60â€“80
 
-        // ±ÕÔËËã£ºÌî²¹µÆÌõÄÚ²¿Òò¹ıÆØ»ò·´¹â²úÉúµÄĞ¡ºÚ¶´
+            // å¯é€‰ï¼šæ’é™¤å¤ªæš—çš„å™ªç‚¹ï¼ˆå…ˆæ³¨é‡Šæ‰è§‚å¯Ÿæ•ˆæœï¼‰
+            cv::Mat bright;
+            cv::threshold(bgr[2], bright, 100, 255, cv::THRESH_BINARY);
+            cv::bitwise_and(mask, bright, mask);
+        }
+        else{
+            // è¯†åˆ«å¤„ç†
+            cv::Mat hsv;
+            cvtColor(frame, hsv, COLOR_BGR2HSV);
+
+            // å®šä¹‰è“è‰²
+            Scalar lower_blue(100, 50, 50); 
+            Scalar upper_blue(130, 255, 255);
+
+            inRange(hsv, lower_blue, upper_blue, mask);
+
+            cv::Mat bright;
+            cv::threshold(bgr[0], bright, 100, 255, cv::THRESH_BINARY);
+            cv::bitwise_and(mask, bright, mask);
+        }
+
+        Mat kernel = getStructuringElement(MORPH_RECT, Size(5 , 5)); // æ ¸å¤§å°æ ¹æ®å›¾åƒåˆ†è¾¨ç‡è°ƒæ•´
+
+        // é—­è¿ç®—ï¼šå¡«è¡¥ç¯æ¡å†…éƒ¨å› è¿‡æ›æˆ–åå…‰äº§ç”Ÿçš„å°é»‘æ´
         morphologyEx(mask, mask, MORPH_CLOSE, kernel);
-        
-        // ¿ªÔËËã£º¶Ï¿ªµÆÌõÓëÖÜÎ§Ï¸Ğ¡¸ÉÈÅµÄÁ¬½Ó£¬Ïû³ıÃ«´Ì
+
+        // å¼€è¿ç®—ï¼šæ–­å¼€ç¯æ¡ä¸å‘¨å›´ç»†å°å¹²æ‰°çš„è¿æ¥ï¼Œæ¶ˆé™¤æ¯›åˆº
         morphologyEx(mask, mask, MORPH_OPEN, kernel);
 
         vector<vector<Point>> contours;
@@ -50,34 +89,137 @@ int main() {
 
         Mat result = frame.clone();
 
-        for (const auto& contour : contours) {
-            // 1. ¼ÆËãÃæ»ı
-            double area = contourArea(contour);
-            //if (area < 12000 || area > 50000) continue; // ¹ıÂËÌ«Ğ¡ºÍÌ«´óµÄ¸ÉÈÅ£¨ãĞÖµĞè¸ù¾İÊµ¼Ê·Ö±æÂÊµ÷Õû£©
+        std::vector<LightBar> bars;
 
-            // 2. »ñÈ¡×îĞ¡Íâ½Ó¾ØĞÎ
+        for (const auto& contour : contours) {
+            // 1. è®¡ç®—é¢ç§¯
+            double area = contourArea(contour);
+            //if (area < 12000 || area > 50000) continue; // è¿‡æ»¤å¤ªå°å’Œå¤ªå¤§çš„å¹²æ‰°
+
+            // 2. è·å–æœ€å°å¤–æ¥çŸ©å½¢
             RotatedRect rect = minAreaRect(contour);
             float width = rect.size.width;
             float height = rect.size.height;
-        
-            // È·±£³¤±ßÊÇ length£¬¶Ì±ßÊÇ width
+
+            // ç¡®ä¿é•¿è¾¹æ˜¯ lengthï¼ŒçŸ­è¾¹æ˜¯ width
             float length = max(width, height);
             float short_side = min(width, height);
-            
-            // 3. ¼ÆËã³¤¿í±È
+
+            // 3. è®¡ç®—é•¿å®½æ¯”
             float ratio = length / short_side;
-            
-            // 4. ºËĞÄÉ¸Ñ¡£º³¤¿í±È±ØĞë´óÓÚ 3 (µÆÌõÊÇÏ¸³¤µÄ)
-            if (ratio > 3) {
+
+            // 4. æ ¸å¿ƒç­›é€‰ï¼šé•¿å®½æ¯”å¿…é¡»å¤§äº 2.5
+            if (ratio > 2.5) {
                 Point2f boxPointsArr[4];
                 rect.points(boxPointsArr);
-                for (int i = 0; i < 4; i++) {
-                    line(result, boxPointsArr[i], boxPointsArr[(i+1)%4], Scalar(0, 255, 0), 2);
+
+                // æ‰¾çŸ©å½¢æœ€é•¿è¾¹çš„æ–¹å‘
+                float maxEdge = 0.0f;
+                Point2f axis;
+                for (int i = 0; i < 4; ++i) {
+                    Point2f d = boxPointsArr[(i + 1) % 4] - boxPointsArr[i];
+                    float len = std::sqrt(d.x * d.x + d.y * d.y);
+                    if (len > maxEdge) {
+                        maxEdge = len;
+                        axis = d;
+                    }
                 }
+
+                // ä¸ç«–ç›´æ–¹å‘çš„å¤¹è§’ï¼š0Â°=ç«–ç›´ï¼Œ90Â°=æ°´å¹³
+                float tilt = std::atan2(std::fabs(axis.x), std::fabs(axis.y))
+                             * 180.0f / (float)CV_PI;
+
+                // è¶…è¿‡ 30Â° è®¤ä¸ºæ˜¯å¹³èºº/å¤ªæ–œï¼Œè·³è¿‡
+                if (tilt > 30.0f) continue;
+
+                // è®°å½•ç¯æ¡ï¼Œä¾›åé¢é…å¯¹ä½¿ç”¨
+                LightBar bar;
+                bar.center = rect.center;
+                bar.length = length;
+
+                std::vector<Point2f> sorted(boxPointsArr, boxPointsArr + 4);
+                std::sort(sorted.begin(), sorted.end(),
+                          [](const Point2f& a, const Point2f& b) {
+                              return a.y < b.y;
+                          });
+                bar.top = (sorted[0] + sorted[1]) * 0.5f;
+                bar.bottom = (sorted[2] + sorted[3]) * 0.5f;
+                bars.push_back(bar);
+
+                // ç”»ç»¿è‰²ç¯æ¡æ¡†
+                for (int i = 0; i < 4; i++) {
+                    line(result, boxPointsArr[i], boxPointsArr[(i + 1) % 4],
+                         Scalar(0, 255, 0), 2);
+                }
+
+                // æ‰“å°ä¿¡æ¯è°ƒè¯•
+                cout << "æ‰¾åˆ°ç¯æ¡! é¢ç§¯: " << area << ", é•¿å®½æ¯”: " << ratio << endl;
             }
         }
 
-        // ¼ÆËãË²Ê± FPS ²¢×öÖ¸ÊıÆ½»¬
+        // ===== æŠŠç¯æ¡ä¸¤ä¸¤é…å¯¹ï¼Œæ ‡å‡ºè£…ç”²æ¿ =====
+        std::vector<bool> used(bars.size(), false);
+
+        for (size_t i = 0; i < bars.size(); ++i) {
+            if (used[i]) continue;
+
+            int best = -1;
+            float bestScore = 1e9f;
+
+            for (size_t j = i + 1; j < bars.size(); ++j) {
+                if (used[j]) continue;
+
+                float avgLen = (bars[i].length + bars[j].length) * 0.5f;
+                float lenDiff = std::fabs(bars[i].length - bars[j].length) / avgLen;
+                float dy = std::fabs(bars[i].center.y - bars[j].center.y);
+                float dx = std::fabs(bars[i].center.x - bars[j].center.x);
+
+                if (lenDiff > 0.25f) continue;      // ä¸¤æ ¹ç¯æ¡é•¿åº¦å·®å¤ªå¤š
+                if (dy > avgLen * 0.4f) continue;   // ä¸Šä¸‹æ²¡å¯¹é½
+                if (dx < avgLen * 0.6f) continue;   // å¤ªè¿‘
+                if (dx > avgLen * 3.5f) continue;   // å¤ªè¿œ
+
+                float score = lenDiff + dy / avgLen;
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = (int)j;
+                }
+            }
+
+            if (best < 0) continue;
+            used[i] = used[best] = true;
+
+            const LightBar* left = &bars[i];
+            const LightBar* right = &bars[best];
+            if (left->center.x > right->center.x) std::swap(left, right);
+
+            // ç”¨ä¸¤æ ¹ç¯æ¡çš„ä¸Šä¸‹ç«¯ç‚¹å›´æˆè£…ç”²æ¿å››è¾¹å½¢
+            Point armorPts[4] = {
+                Point(cvRound(left->top.x), cvRound(left->top.y)),
+                Point(cvRound(right->top.x), cvRound(right->top.y)),
+                Point(cvRound(right->bottom.x), cvRound(right->bottom.y)),
+                Point(cvRound(left->bottom.x), cvRound(left->bottom.y))
+            };
+            const Point* poly[1] = { armorPts };
+            int np[1] = { 4 };
+            cv::polylines(result, poly, np, 1, true,
+                          Scalar(0, 255, 255), 2, cv::LINE_AA);
+
+            // è£…ç”²æ¿ä¸­å¿ƒä½ç½®
+            Point2f armorCenter = (left->center + right->center) * 0.5f;
+            Point c(cvRound(armorCenter.x), cvRound(armorCenter.y));
+
+            circle(result, c, 4, Scalar(0, 255, 255), -1);
+            line(result, Point(c.x - 12, c.y), Point(c.x + 12, c.y),
+                 Scalar(0, 0, 255), 2);
+            line(result, Point(c.x, c.y - 12), Point(c.x, c.y + 12),
+                 Scalar(0, 0, 255), 2);
+
+            putText(result, "ARMOR", Point(c.x - 25, c.y - 12),
+                    FONT_HERSHEY_SIMPLEX, 0.6, Scalar(0, 255, 255), 2);
+        }
+
+        // è®¡ç®—ç¬æ—¶ FPS å¹¶åšæŒ‡æ•°å¹³æ»‘
         int64 now = cv::getTickCount();
         double dt = double(now - prev) / cv::getTickFrequency();
         prev = now;
@@ -86,20 +228,30 @@ int main() {
             fps = (fps == 0.0) ? cur : fps * 0.9 + cur * 0.1;
         }
 
-        // ×óÉÏ½Ç»æÖÆ FPS
+        // å·¦ä¸Šè§’ç»˜åˆ¶ FPS
         char text[64];
         std::snprintf(text, sizeof(text), " %.1f", fps);
         cv::putText(result, text,
-                    cv::Point(10, 30),              // ×óÉÏ½ÇÎ»ÖÃ
+                    cv::Point(10, 30),              // å·¦ä¸Šè§’ä½ç½®
                     cv::FONT_HERSHEY_SIMPLEX,
-                    0.8,                            // ×ÖºÅ
-                    cv::Scalar(255, 0, 0),          // ÂÌÉ« (BGR)
-                    2,                              // Ïß¿í
+                    0.8,                            // å­—å·
+                    cv::Scalar(255, 0, 0),          // ç»¿è‰² (BGR)
+                    2,                              // çº¿å®½
                     cv::LINE_AA);
+        
+        cv::putText(result,
+                    target == TargetColor::Red ? "RED" : "BLUE",
+                    cv::Point(10, 65),
+                    cv::FONT_HERSHEY_SIMPLEX, 0.8,
+                    target == TargetColor::Red ? cv::Scalar(0, 0, 255)
+                                            : cv::Scalar(255, 0, 0),
+                    2, cv::LINE_AA);
 
         cv::imshow("CSI Camera", result);
         int key = cv::waitKey(1);
-        if ( key == 'q' || key == 27 ) break;
+        if (key == 'q' || key == 27) break;
+        if (key == 'r' || key == 'R') target = TargetColor::Red;
+        if (key == 'b' || key == 'B') target = TargetColor::Blue;
     }
     return 0;
 }
